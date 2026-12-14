@@ -1,0 +1,25 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    container_name: mediscan-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - CORS_ORIGINS=http://localhost:3000
+      - OCR_BACKEND=${OCR_BACKEND:-ocria-nano}
+      - ENABLE_OCR_AUTO_PULL=${ENABLE_OCR_AUTO_PULL:-true}
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:-change-me-to-a-strong-random-secret}
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: mediscan-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+    depends_on:
+      - backend
+    restart: unless-stopped

@@ -1,0 +1,43 @@
+# Dependencies
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment & Secrets (never commit API keys, DB URLs, or encryption keys)
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Build & TypeScript outputs
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# Test & Tool caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local storage, uploads, generated PDFs, reports & local DBs (sensitive health data)
+backend/storage/**
+!backend/storage/
+!backend/storage/uploads/
+!backend/storage/uploads/.gitkeep
+*.db
+*.sqlite
+*.sqlite3
+*.pdf
+!backend/tests/fixtures/*.pdf
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
