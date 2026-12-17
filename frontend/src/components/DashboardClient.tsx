@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
@@ -12,20 +12,31 @@ import {
   ChevronRight,
   Clock,
   CreditCard,
-  Download,
   FileSearch,
   FileText,
   LayoutDashboard,
   Lightbulb,
+  Loader2,
+  Lock,
   MapPin,
   MessageSquare,
   Pill,
-  Settings,
   Sparkles,
   Trash2,
+  User,
   Video,
 } from "lucide-react";
-import { DOCTORS } from "@/data/saasData";
+import { PatientProfileTab } from "@/components/PatientProfileTab";
+import { useAuth } from "@/context/AuthContext";
+import {
+  type ApiAppointment,
+  type ApiDashboardResponse,
+  type ApiDoctorListItem,
+  cancelAppointment,
+  fetchAppointments,
+  fetchDashboard,
+  fetchDoctors,
+} from "@/services/saasApi";
 
 type DashboardTab =
   | "overview"
@@ -34,89 +45,7 @@ type DashboardTab =
   | "records"
   | "messages"
   | "billing"
-  | "settings";
-
-interface StoredAppointment {
-  id: string;
-  doctorId: string;
-  doctorName: string;
-  specialty: string;
-  doctorImage: string;
-  hospital: string;
-  location: string;
-  date: string;
-  time: string;
-  type: "In-Clinic" | "Video";
-  fee: number;
-  status: string;
-  note?: string;
-}
-
-const DEFAULT_APPOINTMENTS: StoredAppointment[] = [
-  {
-    id: "apt-default-1",
-    doctorId: "dr-sarah-jenkins",
-    doctorName: "Dr. Sarah Jenkins",
-    specialty: "Cardiology",
-    doctorImage: "/doctors/dermatologist.png",
-    hospital: "City Heart Institute",
-    location: "Westside Medical Plaza, NY",
-    date: "2026-12-18",
-    time: "02:30 PM",
-    type: "Video",
-    fee: 75,
-    status: "Upcoming",
-  },
-  {
-    id: "apt-default-2",
-    doctorId: "dr-marcus-vance",
-    doctorName: "Dr. Marcus Vance",
-    specialty: "General Medicine",
-    doctorImage: "/doctors/gp.png",
-    hospital: "Medico Primary Care",
-    location: "Midtown Health Center, NY",
-    date: "2026-12-22",
-    time: "10:30 AM",
-    type: "In-Clinic",
-    fee: 55,
-    status: "Upcoming",
-  },
-];
-
-const MEDICAL_RECORDS = [
-  {
-    id: "rec-1",
-    date: "Dec 12, 2026",
-    title: "Complete Blood Count (CBC)",
-    doctor: "Dr. Marcus Vance",
-    category: "Lab Report",
-    href: "/analyzer",
-  },
-  {
-    id: "rec-2",
-    date: "Dec 04, 2026",
-    title: "Lipid Profile Summary",
-    doctor: "Dr. Sarah Jenkins",
-    category: "Lab Report",
-    href: "/analyzer",
-  },
-  {
-    id: "rec-3",
-    date: "Nov 28, 2026",
-    title: "Instant AI Consultation Note",
-    doctor: "Medico AI Doctor",
-    category: "Consultation",
-    href: "/instant-doctor/history",
-  },
-  {
-    id: "rec-4",
-    date: "Nov 19, 2026",
-    title: "Vitamin D3 & Iron Prescription",
-    doctor: "Dr. Marcus Vance",
-    category: "Prescription",
-    href: "#",
-  },
-];
+  | "profile";
 
 const SIDEBAR_ITEMS: {
   id: DashboardTab;
@@ -129,45 +58,76 @@ const SIDEBAR_ITEMS: {
   { id: "records", label: "Health Records", icon: FileText },
   { id: "messages", label: "Messages", icon: MessageSquare },
   { id: "billing", label: "Billing", icon: CreditCard },
-  { id: "settings", label: "Settings", icon: Settings },
+  { id: "profile", label: "Profile", icon: User },
 ];
 
 const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
 export function DashboardClient() {
+  const { user, ready, openAuthModal, updateLocalUserName } = useAuth();
   const [activeTab, setActiveTab] = useState<DashboardTab>("overview");
-  const [appointments, setAppointments] =
-    useState<StoredAppointment[]>(DEFAULT_APPOINTMENTS);
+  const [dashboard, setDashboard] = useState<ApiDashboardResponse | null>(null);
+  const [allAppointments, setAllAppointments] = useState<ApiAppointment[]>([]);
+  const [recentDoctors, setRecentDoctors] = useState<ApiDoctorListItem[]>([]);
+  const [billingFilter, setBillingFilter] = useState<
+    "ALL" | "UNPAID" | "PAID" | "REFUNDED"
+  >("ALL");
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [cancellingId, setCancellingId] = useState<number | null>(null);
   const [calMonth, setCalMonth] = useState(() => new Date(2026, 11, 1));
+  const [selectedCalDate, setSelectedCalDate] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    if (!user) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const [dashData, allApptsData, docsData] = await Promise.all([
+        fetchDashboard(),
+        fetchAppointments(),
+        fetchDoctors({ sort: "rating" }),
+      ]);
+      setDashboard(dashData);
+      setAllAppointments(allApptsData);
+      setRecentDoctors(docsData.slice(0, 3));
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to load dashboard data."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [user]);
 
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem("medico_appointments");
-      if (raw) {
-        const saved: StoredAppointment[] = JSON.parse(raw);
-        if (Array.isArray(saved) && saved.length > 0) {
-          setAppointments([...saved, ...DEFAULT_APPOINTMENTS]);
-        }
-      }
-    } catch {
-      // Keep default appointments
+    if (!ready) return;
+    if (!user) {
+      setLoading(false);
+      openAuthModal({
+        mode: "signin",
+        reason: "Sign in to view your appointments, billing, and health profile.",
+      });
+      return;
     }
-  }, []);
+    void loadData();
+  }, [ready, user, loadData, openAuthModal]);
 
-  const handleCancelAppointment = (id: string) => {
-    setAppointments((prev) => {
-      const next = prev.filter((item) => item.id !== id);
-      try {
-        const onlySaved = next.filter((item) => !item.id.startsWith("apt-default-"));
-        window.localStorage.setItem(
-          "medico_appointments",
-          JSON.stringify(onlySaved)
-        );
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
+  const handleCancelAppointment = async (id: number) => {
+    setCancellingId(id);
+    try {
+      await cancelAppointment(id);
+      await loadData();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to cancel appointment."
+      );
+    } finally {
+      setCancellingId(null);
+    }
   };
 
   const todayFormatted = useMemo(
@@ -181,7 +141,27 @@ export function DashboardClient() {
     []
   );
 
-  // Mini calendar grid
+  const appointments = dashboard?.upcoming_appointments ?? [];
+  const records = dashboard?.recent_records ?? [];
+
+  const toUtcDateKey = (iso: string) => {
+    const d = new Date(iso);
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(d.getUTCDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  };
+
+  const makeDateKey = (year: number, monthZeroIdx: number, day: number) =>
+    `${year}-${String(monthZeroIdx + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+
+  const filteredOverviewAppointments = useMemo(() => {
+    if (!selectedCalDate) return appointments.slice(0, 3);
+    return appointments.filter(
+      (apt) => toUtcDateKey(apt.starts_at) === selectedCalDate
+    );
+  }, [appointments, selectedCalDate]);
+
   const calendarDays = useMemo(() => {
     const year = calMonth.getFullYear();
     const month = calMonth.getMonth();
@@ -196,21 +176,33 @@ export function DashboardClient() {
   const highlightedDays = useMemo(() => {
     const set = new Set<number>();
     appointments.forEach((apt) => {
-      const d = new Date(`${apt.date}T00:00:00`);
+      const d = new Date(apt.starts_at);
       if (
-        d.getFullYear() === calMonth.getFullYear() &&
-        d.getMonth() === calMonth.getMonth()
+        d.getUTCFullYear() === calMonth.getFullYear() &&
+        d.getUTCMonth() === calMonth.getMonth()
       ) {
-        set.add(d.getDate());
+        set.add(d.getUTCDate());
       }
     });
     return set;
   }, [appointments, calMonth]);
 
-  const nextAppt = appointments[0];
-  const recentDoctors = DOCTORS.slice(0, 3);
+  const formatApptDate = (iso: string) =>
+    new Date(iso).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "UTC",
+    });
 
-  const renderAppointmentsList = (list: StoredAppointment[]) => {
+  const formatApptTime = (iso: string) =>
+    new Date(iso).toLocaleTimeString("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "UTC",
+    });
+
+  const renderAppointmentsList = (list: ApiAppointment[]) => {
     if (list.length === 0) {
       return (
         <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-5 py-10 text-center">
@@ -244,47 +236,51 @@ export function DashboardClient() {
                 <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-slate-100 ring-1 ring-slate-200">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={apt.doctorImage}
-                    alt={apt.doctorName}
+                    src={apt.doctor_image_url || "/doctors/gp.png"}
+                    alt={apt.doctor_name}
                     className="h-full w-full object-cover object-top"
                   />
                 </div>
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-sm font-bold text-[#0F172A]">
-                      {apt.doctorName}
+                      {apt.doctor_name}
                     </h3>
                     <span
                       className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        apt.type === "Video"
+                        apt.consultation_type === "VIDEO"
                           ? "bg-sky-50 text-[#0284C7]"
                           : "bg-teal-50 text-[#0D9488]"
                       }`}
                     >
-                      {apt.type === "Video" ? (
+                      {apt.consultation_type === "VIDEO" ? (
                         <Video className="h-3 w-3" />
                       ) : (
                         <Building2 className="h-3 w-3" />
                       )}
-                      {apt.type}
+                      {apt.consultation_type === "VIDEO" ? "Video" : "In-Clinic"}
+                    </span>
+                    <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                      {apt.appointment_code}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500">{apt.specialty}</p>
+                  <p className="text-xs text-slate-500">{apt.specialty_name}</p>
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
                     <span className="inline-flex items-center gap-1 font-medium text-[#0F172A]">
                       <Clock className="h-3 w-3 text-[#0D9488]" />
-                      {apt.date} · {apt.time}
+                      {formatApptDate(apt.starts_at)} ·{" "}
+                      {formatApptTime(apt.starts_at)}
                     </span>
                     <span className="inline-flex items-center gap-1">
                       <MapPin className="h-3 w-3 text-slate-400" />
-                      {apt.hospital}
+                      {apt.clinic_name}
                     </span>
                   </div>
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
-                {apt.type === "Video" ? (
+                {apt.consultation_type === "VIDEO" ? (
                   <Link
                     href="/instant-doctor"
                     className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0D9488] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#0F766E] sm:flex-none"
@@ -294,7 +290,7 @@ export function DashboardClient() {
                   </Link>
                 ) : (
                   <Link
-                    href={`/doctors/${apt.doctorId}`}
+                    href={`/doctors/${apt.doctor_id}`}
                     className="inline-flex flex-1 items-center justify-center rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] transition hover:bg-slate-50 sm:flex-none"
                   >
                     View Details
@@ -302,12 +298,17 @@ export function DashboardClient() {
                 )}
                 <button
                   type="button"
+                  disabled={cancellingId === apt.id}
                   onClick={() => handleCancelAppointment(apt.id)}
-                  className="inline-flex items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-400 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                  className="inline-flex items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-400 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
                   title="Cancel appointment"
-                  aria-label={`Cancel appointment with ${apt.doctorName}`}
+                  aria-label={`Cancel appointment with ${apt.doctor_name}`}
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  {cancellingId === apt.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5" />
+                  )}
                 </button>
               </div>
             </div>
@@ -317,53 +318,256 @@ export function DashboardClient() {
     );
   };
 
+  const billingTotals = useMemo(() => {
+    let totalBilled = 0;
+    let totalPaid = 0;
+    let totalUnpaid = 0;
+    let unpaidCount = 0;
+
+    allAppointments.forEach((apt) => {
+      if (apt.status === "CANCELLED") return;
+      const amt = Number(apt.fee_amount) || 0;
+      totalBilled += amt;
+      if (apt.payment_status === "PAID") {
+        totalPaid += amt;
+      } else if (apt.payment_status === "UNPAID") {
+        totalUnpaid += amt;
+        unpaidCount += 1;
+      }
+    });
+
+    return { totalBilled, totalPaid, totalUnpaid, unpaidCount };
+  }, [allAppointments]);
+
+  const filteredBillingItems = useMemo(() => {
+    if (billingFilter === "ALL") return allAppointments;
+    return allAppointments.filter(
+      (apt) => apt.payment_status === billingFilter
+    );
+  }, [allAppointments, billingFilter]);
+
+  const renderBillingSection = () => (
+    <section className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-[#0F172A]">
+            Billing &amp; Invoices
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            All appointment fees and payment status from Neon DB.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {(["ALL", "UNPAID", "PAID", "REFUNDED"] as const).map((statusKey) => {
+            const active = billingFilter === statusKey;
+            return (
+              <button
+                key={statusKey}
+                type="button"
+                onClick={() => setBillingFilter(statusKey)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? "bg-[#0D9488] text-white shadow-xs"
+                    : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                {statusKey === "ALL"
+                  ? "All"
+                  : statusKey.charAt(0) + statusKey.slice(1).toLowerCase()}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Notice Banner */}
+      <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-900">
+        <strong className="font-semibold">Online payments coming soon:</strong>{" "}
+        Payment gateway integration is not enabled yet, so new bookings are
+        recorded as <strong>Unpaid</strong> and can be settled later.
+      </div>
+
+      {/* Summary Cards */}
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+          <p className="text-[11px] font-medium text-slate-500">
+            Total Billed (Active)
+          </p>
+          <p className="mt-1.5 text-2xl font-extrabold text-[#0F172A]">
+            ${billingTotals.totalBilled.toFixed(2)}
+          </p>
+          <p className="mt-1 text-[10px] text-slate-400">
+            Excludes cancelled visits
+          </p>
+        </div>
+        <div className="rounded-2xl border border-emerald-100 bg-emerald-50/50 p-4 shadow-xs">
+          <p className="text-[11px] font-medium text-emerald-700">Paid</p>
+          <p className="mt-1.5 text-2xl font-extrabold text-emerald-800">
+            ${billingTotals.totalPaid.toFixed(2)}
+          </p>
+          <p className="mt-1 text-[10px] text-emerald-600">Settled invoices</p>
+        </div>
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 shadow-xs">
+          <p className="text-[11px] font-medium text-amber-700">
+            Balance Due (Unpaid)
+          </p>
+          <p className="mt-1.5 text-2xl font-extrabold text-amber-800">
+            ${billingTotals.totalUnpaid.toFixed(2)}
+          </p>
+          <p className="mt-1 text-[10px] text-amber-700">
+            {billingTotals.unpaidCount} unpaid bill
+            {billingTotals.unpaidCount === 1 ? "" : "s"}
+          </p>
+        </div>
+      </div>
+
+      {/* Invoices Table */}
+      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+        {filteredBillingItems.length === 0 ? (
+          <div className="px-5 py-10 text-center text-xs text-slate-500">
+            No billing items match this filter.
+          </div>
+        ) : (
+          <table className="w-full min-w-[680px] text-left text-xs">
+            <thead className="border-b border-slate-100 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="px-4 py-3">Invoice / Code</th>
+                <th className="px-4 py-3">Date &amp; Time</th>
+                <th className="px-4 py-3">Doctor &amp; Specialty</th>
+                <th className="px-4 py-3">Visit</th>
+                <th className="px-4 py-3">Appt Status</th>
+                <th className="px-4 py-3 text-right">Amount</th>
+                <th className="px-4 py-3 text-center">Payment</th>
+                <th className="px-4 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredBillingItems.map((apt) => {
+                const isCancelled = apt.status === "CANCELLED";
+                const payBadgeClass =
+                  apt.payment_status === "PAID"
+                    ? "bg-emerald-50 text-emerald-700"
+                    : apt.payment_status === "REFUNDED"
+                      ? "bg-slate-100 text-slate-600"
+                      : "bg-amber-50 text-amber-700";
+
+                return (
+                  <tr
+                    key={apt.id}
+                    className={`transition hover:bg-slate-50/60 ${
+                      isCancelled ? "opacity-60" : ""
+                    }`}
+                  >
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-[11px] font-semibold text-[#0F172A]">
+                      {apt.appointment_code}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+                      {formatApptDate(apt.starts_at)} ·{" "}
+                      {formatApptTime(apt.starts_at)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <p className="font-semibold text-[#0F172A]">
+                        {apt.doctor_name}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {apt.specialty_name}
+                      </p>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+                      {apt.consultation_type === "VIDEO"
+                        ? "Video"
+                        : "In-Clinic"}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                        {apt.status}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right font-bold text-[#0F172A]">
+                      ${Number(apt.fee_amount).toFixed(2)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-center">
+                      <span
+                        className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-bold ${payBadgeClass}`}
+                      >
+                        {apt.payment_status}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right">
+                      {isCancelled ? (
+                        <span className="text-[11px] text-slate-400">
+                          Cancelled
+                        </span>
+                      ) : apt.payment_status === "PAID" ? (
+                        <span className="text-[11px] font-semibold text-emerald-700">
+                          Settled
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled
+                          className="cursor-not-allowed rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-400"
+                          title="Payment gateway coming soon"
+                        >
+                          Pay soon
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </section>
+  );
+
   const renderRecordsTable = () => (
     <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
-      <table className="w-full min-w-[540px] text-left text-xs">
-        <thead className="border-b border-slate-100 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-          <tr>
-            <th className="px-4 py-3">Date</th>
-            <th className="px-4 py-3">Record / Report</th>
-            <th className="px-4 py-3">Doctor / Source</th>
-            <th className="px-4 py-3">Type</th>
-            <th className="px-4 py-3 text-right">Action</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-100">
-          {MEDICAL_RECORDS.map((rec) => (
-            <tr key={rec.id} className="transition hover:bg-slate-50/60">
-              <td className="whitespace-nowrap px-4 py-3 text-slate-500">
-                {rec.date}
-              </td>
-              <td className="px-4 py-3 font-semibold text-[#0F172A]">
-                {rec.title}
-              </td>
-              <td className="px-4 py-3 text-slate-600">{rec.doctor}</td>
-              <td className="px-4 py-3">
-                <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-[10px] font-semibold text-[#0D9488]">
-                  {rec.category}
-                </span>
-              </td>
-              <td className="px-4 py-3 text-right">
-                {rec.href === "#" ? (
-                  <span className="inline-flex items-center gap-1 text-slate-400">
-                    <Download className="h-3.5 w-3.5" />
-                    PDF
-                  </span>
-                ) : (
+      {records.length === 0 ? (
+        <div className="px-5 py-8 text-center text-xs text-slate-500">
+          No medical records yet. Completed appointments and prescriptions will
+          appear here.
+        </div>
+      ) : (
+        <table className="w-full min-w-[540px] text-left text-xs">
+          <thead className="border-b border-slate-100 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            <tr>
+              <th className="px-4 py-3">Date</th>
+              <th className="px-4 py-3">Diagnosis</th>
+              <th className="px-4 py-3">Doctor</th>
+              <th className="px-4 py-3">Prescription Notes</th>
+              <th className="px-4 py-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {records.map((rec) => (
+              <tr key={rec.id} className="transition hover:bg-slate-50/60">
+                <td className="whitespace-nowrap px-4 py-3 text-slate-500">
+                  {formatApptDate(rec.created_at)}
+                </td>
+                <td className="px-4 py-3 font-semibold text-[#0F172A]">
+                  {rec.diagnosis || "Consultation Summary"}
+                </td>
+                <td className="px-4 py-3 text-slate-600">{rec.doctor_name}</td>
+                <td className="max-w-xs truncate px-4 py-3 text-slate-500">
+                  {rec.prescription_notes || "—"}
+                </td>
+                <td className="px-4 py-3 text-right">
                   <Link
-                    href={rec.href}
+                    href={rec.report_pdf_url || "/analyzer"}
                     className="inline-flex items-center gap-1 font-semibold text-[#0284C7] hover:underline"
                   >
                     Open
                     <ArrowRight className="h-3 w-3" />
                   </Link>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 
@@ -399,7 +603,6 @@ export function DashboardClient() {
                 })}
               </nav>
 
-              {/* Quick AI Tools Box */}
               <div className="hidden rounded-2xl border border-teal-100 bg-gradient-to-b from-[#F0FDFA] to-white p-3.5 lg:block">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#0D9488]">
                   AI Health Tools
@@ -424,15 +627,16 @@ export function DashboardClient() {
             </div>
           </aside>
 
-          {/* Main Dashboard Area */}
+          {/* Main Area */}
           <div className="lg:col-span-9 xl:col-span-10">
-            {/* Greeting Header */}
             <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h1 className="text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl">
-                  Welcome Back, Alex Carter!
+                  Welcome Back, {dashboard?.patient_name ?? "Patient"}!
                 </h1>
-                <p className="mt-1 text-xs text-slate-500">{todayFormatted}</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {todayFormatted} · Live Neon DB
+                </p>
               </div>
               <Link
                 href="/doctors"
@@ -443,18 +647,72 @@ export function DashboardClient() {
               </Link>
             </header>
 
-            {activeTab === "overview" && (
+            {error && (
+              <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                {error}
+              </div>
+            )}
+
+            {!ready ? (
+              <div className="flex items-center justify-center rounded-2xl border border-slate-200 bg-white py-20 text-sm text-slate-500">
+                <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#0D9488]" />
+                Checking session...
+              </div>
+            ) : !user ? (
+              <section className="rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-xs">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-teal-50 text-[#0D9488]">
+                  <Lock className="h-6 w-6" />
+                </div>
+                <h2 className="mt-4 text-lg font-bold text-[#0F172A]">
+                  Sign in to access your Patient Dashboard
+                </h2>
+                <p className="mx-auto mt-1.5 max-w-md text-sm text-slate-500">
+                  Explore doctors freely anytime — sign in or create a patient
+                  account to manage your appointments, bills, and health profile.
+                </p>
+                <div className="mt-6 flex justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openAuthModal({
+                        mode: "signin",
+                        reason:
+                          "Sign in to view your appointments, billing, and profile.",
+                      })
+                    }
+                    className="rounded-lg bg-[#0D9488] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0F766E]"
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openAuthModal({
+                        mode: "signup",
+                        reason: "Create a free patient account to get started.",
+                      })
+                    }
+                    className="rounded-lg border border-slate-200 px-5 py-2.5 text-sm font-semibold text-[#0F172A] transition hover:bg-slate-50"
+                  >
+                    Create Account
+                  </button>
+                </div>
+              </section>
+            ) : loading ? (
+              <div className="flex items-center justify-center rounded-2xl border border-slate-200 bg-white py-20 text-sm text-slate-500">
+                <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#0D9488]" />
+                Loading dashboard from database...
+              </div>
+            ) : activeTab === "overview" ? (
               <div className="grid gap-6 xl:grid-cols-12">
-                {/* Center Column */}
                 <div className="space-y-6 xl:col-span-8">
-                  {/* 4 KPI Cards */}
                   <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
                     <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
                       <p className="text-[11px] font-medium text-slate-500">
                         Upcoming Visits
                       </p>
                       <p className="mt-1.5 text-2xl font-extrabold text-[#0F172A]">
-                        {appointments.length}
+                        {dashboard?.kpis.upcoming_visits ?? 0}
                       </p>
                       <p className="mt-1 text-[10px] font-semibold text-[#0D9488]">
                         Confirmed
@@ -462,10 +720,10 @@ export function DashboardClient() {
                     </div>
                     <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
                       <p className="text-[11px] font-medium text-slate-500">
-                        Total Consultations
+                        Completed Visits
                       </p>
                       <p className="mt-1.5 text-2xl font-extrabold text-[#0F172A]">
-                        14
+                        {dashboard?.kpis.total_consultations ?? 0}
                       </p>
                       <p className="mt-1 text-[10px] text-slate-400">
                         All time
@@ -473,10 +731,10 @@ export function DashboardClient() {
                     </div>
                     <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
                       <p className="text-[11px] font-medium text-slate-500">
-                        Total Reports
+                        Medical Records
                       </p>
                       <p className="mt-1.5 text-2xl font-extrabold text-[#0F172A]">
-                        8
+                        {dashboard?.kpis.total_reports ?? 0}
                       </p>
                       <Link
                         href="/analyzer"
@@ -490,20 +748,36 @@ export function DashboardClient() {
                         Next Appointment
                       </p>
                       <p className="mt-1.5 text-sm font-extrabold text-[#0F172A]">
-                        {nextAppt ? nextAppt.time : "None"}
+                        {dashboard?.kpis.next_appointment_at
+                          ? formatApptTime(dashboard.kpis.next_appointment_at)
+                          : "None"}
                       </p>
                       <p className="mt-1 text-[10px] text-slate-600">
-                        {nextAppt ? nextAppt.date : "Book anytime"}
+                        {dashboard?.kpis.next_appointment_at
+                          ? formatApptDate(dashboard.kpis.next_appointment_at)
+                          : "Book anytime"}
                       </p>
                     </div>
                   </div>
 
-                  {/* Upcoming Appointments */}
                   <section>
-                    <div className="mb-3 flex items-center justify-between">
-                      <h2 className="text-base font-bold text-[#0F172A]">
-                        Upcoming Appointments
-                      </h2>
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-base font-bold text-[#0F172A]">
+                          {selectedCalDate
+                            ? `Appointments on ${formatApptDate(`${selectedCalDate}T00:00:00Z`)}`
+                            : "Upcoming Appointments"}
+                        </h2>
+                        {selectedCalDate && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCalDate(null)}
+                            className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-50 hover:text-[#0F172A]"
+                          >
+                            Clear filter
+                          </button>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={() => setActiveTab("appointments")}
@@ -512,10 +786,9 @@ export function DashboardClient() {
                         View all
                       </button>
                     </div>
-                    {renderAppointmentsList(appointments.slice(0, 3))}
+                    {renderAppointmentsList(filteredOverviewAppointments)}
                   </section>
 
-                  {/* Recent Medical Records */}
                   <section>
                     <div className="mb-3 flex items-center justify-between">
                       <h2 className="text-base font-bold text-[#0F172A]">
@@ -535,7 +808,6 @@ export function DashboardClient() {
 
                 {/* Right Utility Column */}
                 <div className="space-y-5 xl:col-span-4">
-                  {/* Mini Calendar */}
                   <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
                     <div className="mb-3 flex items-center justify-between">
                       <h3 className="text-sm font-bold text-[#0F172A]">
@@ -590,27 +862,50 @@ export function DashboardClient() {
                     <div className="mt-1 grid grid-cols-7 gap-1 text-center text-xs">
                       {calendarDays.map((day, idx) => {
                         if (!day) return <span key={`empty-${idx}`} />;
+                        const dateKey = makeDateKey(
+                          calMonth.getFullYear(),
+                          calMonth.getMonth(),
+                          day
+                        );
                         const hasAppt = highlightedDays.has(day);
+                        const isSelected = selectedCalDate === dateKey;
                         return (
-                          <span
+                          <button
                             key={day}
-                            className={`flex h-7 w-7 mx-auto items-center justify-center rounded-lg text-[11px] font-medium ${
-                              hasAppt
-                                ? "bg-[#0D9488] font-bold text-white"
-                                : "text-slate-700 hover:bg-slate-100"
+                            type="button"
+                            onClick={() =>
+                              setSelectedCalDate((prev) =>
+                                prev === dateKey ? null : dateKey
+                              )
+                            }
+                            aria-pressed={isSelected}
+                            className={`mx-auto flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[11px] font-medium transition ${
+                              isSelected
+                                ? "bg-[#0284C7] font-bold text-white ring-2 ring-[#0284C7]/30 ring-offset-1"
+                                : hasAppt
+                                  ? "bg-[#0D9488] font-bold text-white hover:bg-[#0F766E]"
+                                  : "text-slate-700 hover:bg-slate-100"
                             }`}
                           >
                             {day}
-                          </span>
+                          </button>
                         );
                       })}
                     </div>
+                    {selectedCalDate && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCalDate(null)}
+                        className="mt-3 w-full rounded-lg border border-slate-200 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-50"
+                      >
+                        Show all upcoming dates
+                      </button>
+                    )}
                   </div>
 
-                  {/* Recent Doctors */}
                   <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
                     <h3 className="mb-3 text-sm font-bold text-[#0F172A]">
-                      Recent Doctors
+                      Top Specialists
                     </h3>
                     <div className="space-y-3">
                       {recentDoctors.map((doc) => (
@@ -621,16 +916,16 @@ export function DashboardClient() {
                           <div className="flex min-w-0 items-center gap-2.5">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
-                              src={doc.image}
-                              alt={doc.name}
+                              src={doc.profile_pic_url || "/doctors/gp.png"}
+                              alt={doc.full_name}
                               className="h-9 w-9 shrink-0 rounded-full object-cover object-top ring-1 ring-slate-200"
                             />
                             <div className="min-w-0">
                               <p className="truncate text-xs font-bold text-[#0F172A]">
-                                {doc.name}
+                                {doc.full_name}
                               </p>
                               <p className="truncate text-[11px] text-slate-500">
-                                {doc.specialty}
+                                {doc.specialty_name}
                               </p>
                             </div>
                           </div>
@@ -645,7 +940,6 @@ export function DashboardClient() {
                     </div>
                   </div>
 
-                  {/* Health Tip */}
                   <div className="rounded-2xl border border-teal-100 bg-gradient-to-br from-[#F0FDFA] to-[#F0F9FF] p-4">
                     <div className="flex items-center gap-2 text-[#0D9488]">
                       <Lightbulb className="h-4 w-4" />
@@ -667,18 +961,14 @@ export function DashboardClient() {
                   </div>
                 </div>
               </div>
-            )}
-
-            {activeTab === "appointments" && (
+            ) : activeTab === "appointments" ? (
               <section className="space-y-4">
                 <h2 className="text-lg font-bold text-[#0F172A]">
                   My Appointments ({appointments.length})
                 </h2>
                 {renderAppointmentsList(appointments)}
               </section>
-            )}
-
-            {activeTab === "records" && (
+            ) : activeTab === "records" ? (
               <section className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2 className="text-lg font-bold text-[#0F172A]">
@@ -694,65 +984,54 @@ export function DashboardClient() {
                 </div>
                 {renderRecordsTable()}
               </section>
-            )}
-
-            {activeTab === "prescriptions" && (
+            ) : activeTab === "prescriptions" ? (
               <section className="space-y-4">
                 <h2 className="text-lg font-bold text-[#0F172A]">
-                  Active Prescriptions
+                  Prescriptions ({records.length})
                 </h2>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  {[
-                    {
-                      med: "Vitamin D3 (2000 IU)",
-                      dosage: "1 capsule daily after breakfast",
-                      doctor: "Dr. Marcus Vance",
-                      refills: "2 refills remaining",
-                    },
-                    {
-                      med: "Omega-3 Fish Oil (1000 mg)",
-                      dosage: "1 softgel daily with dinner",
-                      doctor: "Dr. Sarah Jenkins",
-                      refills: "1 refill remaining",
-                    },
-                  ].map((rx) => (
+                  {records.map((rec) => (
                     <div
-                      key={rx.med}
+                      key={rec.id}
                       className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <h3 className="text-sm font-bold text-[#0F172A]">
-                            {rx.med}
+                            {rec.diagnosis || "Prescription"}
                           </h3>
                           <p className="mt-1 text-xs text-slate-600">
-                            {rx.dosage}
+                            {rec.prescription_notes || "No notes recorded."}
                           </p>
                         </div>
-                        <Pill className="h-5 w-5 text-[#0D9488]" />
+                        <Pill className="h-5 w-5 shrink-0 text-[#0D9488]" />
                       </div>
                       <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-[11px] text-slate-500">
-                        <span>{rx.doctor}</span>
-                        <span className="font-semibold text-[#0D9488]">
-                          {rx.refills}
-                        </span>
+                        <span>{rec.doctor_name}</span>
+                        <span>{formatApptDate(rec.created_at)}</span>
                       </div>
                     </div>
                   ))}
                 </div>
               </section>
-            )}
-
-            {(activeTab === "messages" ||
-              activeTab === "billing" ||
-              activeTab === "settings") && (
+            ) : activeTab === "billing" ? (
+              renderBillingSection()
+            ) : activeTab === "profile" ? (
+              <PatientProfileTab
+                onNameUpdated={(newName) => {
+                  updateLocalUserName(newName);
+                  setDashboard((prev) =>
+                    prev ? { ...prev, patient_name: newName } : prev
+                  );
+                }}
+              />
+            ) : (
               <section className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
                 <h2 className="text-lg font-bold capitalize text-[#0F172A]">
                   {activeTab}
                 </h2>
                 <p className="mx-auto mt-2 max-w-md text-sm text-slate-500">
-                  This section will connect to your FastAPI backend in the next
-                  integration phase.
+                  Authentication and this module will be wired in the next phase.
                 </p>
                 <div className="mt-5 flex justify-center gap-3">
                   <button

@@ -3,8 +3,10 @@ import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.auth_routes import auth_router
 from app.api.consult_routes import consult_router
 from app.api.routes import router
+from app.api.saas_routes import saas_router
 from app.config import get_settings
 from app.db.database import Base, SessionLocal, engine
 from app.db.seed import seed_doctors
@@ -46,3 +48,5 @@ app.add_middleware(
 
 app.include_router(router)
 app.include_router(consult_router)
+app.include_router(auth_router)
+app.include_router(saas_router)

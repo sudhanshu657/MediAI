@@ -1,41 +1,43 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  AlertCircle,
   Building2,
   Calendar,
   CheckCircle2,
   Clock,
+  Loader2,
   ShieldCheck,
   Video,
 } from "lucide-react";
-import type { DoctorProfile } from "@/data/saasData";
+import {
+  type ApiAppointment,
+  type ApiDoctorDetail,
+  type ApiDoctorSlotsResponse,
+  type ApiSlotItem,
+  type AppointmentConsultType,
+  createAppointment,
+  fetchDoctorSlots,
+} from "@/services/saasApi";
+import { useAuth } from "@/context/AuthContext";
 
-const SLOT_GROUPS = [
-  {
-    label: "Morning",
-    slots: ["09:00 AM", "09:30 AM", "10:30 AM", "11:00 AM"],
-  },
-  {
-    label: "Afternoon",
-    slots: ["01:00 PM", "02:30 PM", "04:00 PM"],
-  },
-  {
-    label: "Evening",
-    slots: ["05:15 PM", "06:00 PM", "06:45 PM"],
-  },
-];
+function formatLocalDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 
 function getUpcomingDays(count = 6) {
   const days: { value: string; weekday: string; dayNum: string; month: string }[] = [];
   const base = new Date();
   for (let i = 0; i < count; i++) {
-    const d = new Date(base);
-    d.setDate(base.getDate() + i);
+    const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
     days.push({
-      value: d.toISOString().split("T")[0],
+      value: formatLocalDate(d),
       weekday: d.toLocaleDateString("en-US", { weekday: "short" }),
       dayNum: String(d.getDate()),
       month: d.toLocaleDateString("en-US", { month: "short" }),
@@ -44,53 +46,122 @@ function getUpcomingDays(count = 6) {
   return days;
 }
 
-export function DoctorBookingCard({ doctor }: { doctor: DoctorProfile }) {
+export function DoctorBookingCard({ doctor }: { doctor: ApiDoctorDetail }) {
   const searchParams = useSearchParams();
+  const { user, openAuthModal } = useAuth();
   const upcomingDays = useMemo(() => getUpcomingDays(6), []);
 
-  const initialDate = searchParams.get("date") || upcomingDays[1]?.value || upcomingDays[0].value;
-  const initialTime = searchParams.get("time") || "02:30 PM";
+  const supportsInClinic =
+    doctor.consultation_type === "IN_CLINIC" ||
+    doctor.consultation_type === "BOTH";
+  const supportsVideo =
+    doctor.consultation_type === "VIDEO" ||
+    doctor.consultation_type === "BOTH";
 
-  const [consultType, setConsultType] = useState<"In-Clinic" | "Video">(
-    doctor.consultationTypes[0]
+  const initialDate =
+    searchParams.get("date") || upcomingDays[1]?.value || upcomingDays[0].value;
+
+  const [consultType, setConsultType] = useState<AppointmentConsultType>(
+    supportsVideo && !supportsInClinic ? "VIDEO" : "IN_CLINIC"
   );
   const [selectedDate, setSelectedDate] = useState<string>(initialDate);
-  const [selectedTime, setSelectedTime] = useState<string>(initialTime);
+  const [slotsData, setSlotsData] = useState<ApiDoctorSlotsResponse | null>(null);
+  const [loadingSlots, setLoadingSlots] = useState<boolean>(true);
+  const [selectedSlot, setSelectedSlot] = useState<ApiSlotItem | null>(null);
   const [note, setNote] = useState<string>("");
-  const [confirmed, setConfirmed] = useState<boolean>(false);
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmedAppt, setConfirmedAppt] = useState<ApiAppointment | null>(null);
 
-  const handleConfirm = (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const storageKey = "medico_appointments";
-      const existingRaw = window.localStorage.getItem(storageKey);
-      const existing = existingRaw ? JSON.parse(existingRaw) : [];
-      const newAppt = {
-        id: `apt-${Date.now()}`,
-        doctorId: doctor.id,
-        doctorName: doctor.name,
-        specialty: doctor.specialty,
-        doctorImage: doctor.image,
-        hospital: doctor.hospital,
-        location: doctor.location,
-        date: selectedDate,
-        time: selectedTime,
-        type: consultType,
-        fee: doctor.fee,
-        status: "Upcoming",
-        note: note.trim(),
-      };
-      window.localStorage.setItem(
-        storageKey,
-        JSON.stringify([newAppt, ...existing])
-      );
-    } catch {
-      // Ignore storage errors in restricted environments
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingSlots(true);
+    setError(null);
+    setSelectedSlot(null);
+
+    fetchDoctorSlots(doctor.id, selectedDate)
+      .then((data) => {
+        if (cancelled) return;
+        setSlotsData(data);
+        const allAvailable = [
+          ...data.morning,
+          ...data.afternoon,
+          ...data.evening,
+        ].filter((s) => s.available);
+        const preferred = searchParams.get("time");
+        const matched = preferred
+          ? allAvailable.find((s) => s.label === preferred)
+          : undefined;
+        setSelectedSlot(matched ?? allAvailable[0] ?? null);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(
+            err instanceof Error ? err.message : "Failed to load time slots."
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSlots(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [doctor.id, selectedDate, searchParams]);
+
+  const submitBooking = async () => {
+    if (!selectedSlot) {
+      setError("Please select an available time slot.");
+      return;
     }
-    setConfirmed(true);
+
+    setSubmitting(true);
+    setError(null);
+    try {
+      const created = await createAppointment({
+        doctor_id: doctor.id,
+        starts_at: selectedSlot.starts_at,
+        ends_at: selectedSlot.ends_at,
+        consultation_type: consultType,
+        patient_brief: note.trim() || undefined,
+      });
+      setConfirmedAppt(created);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not complete booking."
+      );
+      // Refresh slots after a conflict so the newly booked slot is disabled
+      fetchDoctorSlots(doctor.id, selectedDate)
+        .then(setSlotsData)
+        .catch(() => {});
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  if (confirmed) {
+  const handleConfirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedSlot) {
+      setError("Please select an available time slot.");
+      return;
+    }
+
+    if (!user) {
+      openAuthModal({
+        mode: "signin",
+        reason: "Sign in or create an account to confirm your appointment.",
+        onSuccess: () => {
+          void submitBooking();
+        },
+      });
+      return;
+    }
+
+    await submitBooking();
+  };
+
+  if (confirmedAppt) {
     return (
       <div className="rounded-2xl border border-teal-200 bg-white p-6 shadow-md shadow-teal-900/5">
         <div className="flex flex-col items-center text-center">
@@ -101,28 +172,39 @@ export function DoctorBookingCard({ doctor }: { doctor: DoctorProfile }) {
             Appointment Confirmed!
           </h3>
           <p className="mt-1 text-xs text-slate-500">
-            Your booking request has been saved to your Patient Dashboard.
+            Saved to Neon DB · Code:{" "}
+            <strong className="font-bold text-[#0D9488]">
+              {confirmedAppt.appointment_code}
+            </strong>
           </p>
         </div>
 
         <div className="mt-5 space-y-2.5 rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs">
           <div className="flex justify-between gap-2">
             <span className="text-slate-500">Doctor</span>
-            <span className="font-semibold text-[#0F172A]">{doctor.name}</span>
+            <span className="font-semibold text-[#0F172A]">
+              {confirmedAppt.doctor_name}
+            </span>
           </div>
           <div className="flex justify-between gap-2">
             <span className="text-slate-500">Visit Type</span>
-            <span className="font-semibold text-[#0F172A]">{consultType}</span>
+            <span className="font-semibold text-[#0F172A]">
+              {confirmedAppt.consultation_type === "VIDEO"
+                ? "Video Consult"
+                : "In-Clinic"}
+            </span>
           </div>
           <div className="flex justify-between gap-2">
             <span className="text-slate-500">Date &amp; Time</span>
             <span className="font-semibold text-[#0F172A]">
-              {selectedDate} · {selectedTime}
+              {selectedDate} · {selectedSlot?.label}
             </span>
           </div>
           <div className="flex justify-between gap-2">
             <span className="text-slate-500">Consultation Fee</span>
-            <span className="font-bold text-[#0D9488]">${doctor.fee}</span>
+            <span className="font-bold text-[#0D9488]">
+              ${Number(confirmedAppt.fee_amount).toFixed(0)}
+            </span>
           </div>
         </div>
 
@@ -136,17 +218,28 @@ export function DoctorBookingCard({ doctor }: { doctor: DoctorProfile }) {
           <button
             type="button"
             onClick={() => {
-              setConfirmed(false);
+              setConfirmedAppt(null);
               setNote("");
+              fetchDoctorSlots(doctor.id, selectedDate)
+                .then(setSlotsData)
+                .catch(() => {});
             }}
             className="w-full rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50"
           >
-            Modify or Book Another Slot
+            Book Another Slot
           </button>
         </div>
       </div>
     );
   }
+
+  const slotGroups = slotsData
+    ? [
+        { label: "Morning", slots: slotsData.morning },
+        { label: "Afternoon", slots: slotsData.afternoon },
+        { label: "Evening", slots: slotsData.evening },
+      ].filter((g) => g.slots.length > 0)
+    : [];
 
   return (
     <form
@@ -159,12 +252,14 @@ export function DoctorBookingCard({ doctor }: { doctor: DoctorProfile }) {
             Schedule an Appointment
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            Select type, date, and preferred time
+            Live availability from database
           </p>
         </div>
         <div className="text-right">
           <p className="text-[11px] text-slate-500">Consult Fee</p>
-          <p className="text-xl font-extrabold text-[#0D9488]">${doctor.fee}</p>
+          <p className="text-xl font-extrabold text-[#0D9488]">
+            ${Number(doctor.consultation_fee).toFixed(0)}
+          </p>
         </div>
       </div>
 
@@ -174,30 +269,32 @@ export function DoctorBookingCard({ doctor }: { doctor: DoctorProfile }) {
           Consultation Type
         </p>
         <div className="grid grid-cols-2 gap-2">
-          {(["In-Clinic", "Video"] as const).map((type) => {
-            const available = doctor.consultationTypes.includes(type);
-            const active = consultType === type;
-            return (
-              <button
-                key={type}
-                type="button"
-                disabled={!available}
-                onClick={() => setConsultType(type)}
-                className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
-                  active
-                    ? "border-[#0D9488] bg-teal-50 text-[#0D9488]"
-                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                } disabled:cursor-not-allowed disabled:opacity-40`}
-              >
-                {type === "Video" ? (
-                  <Video className="h-3.5 w-3.5" />
-                ) : (
-                  <Building2 className="h-3.5 w-3.5" />
-                )}
-                {type === "In-Clinic" ? "In-Person" : "Video Consult"}
-              </button>
-            );
-          })}
+          <button
+            type="button"
+            disabled={!supportsInClinic}
+            onClick={() => setConsultType("IN_CLINIC")}
+            className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+              consultType === "IN_CLINIC"
+                ? "border-[#0D9488] bg-teal-50 text-[#0D9488]"
+                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+            } disabled:cursor-not-allowed disabled:opacity-40`}
+          >
+            <Building2 className="h-3.5 w-3.5" />
+            In-Person
+          </button>
+          <button
+            type="button"
+            disabled={!supportsVideo}
+            onClick={() => setConsultType("VIDEO")}
+            className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+              consultType === "VIDEO"
+                ? "border-[#0D9488] bg-teal-50 text-[#0D9488]"
+                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+            } disabled:cursor-not-allowed disabled:opacity-40`}
+          >
+            <Video className="h-3.5 w-3.5" />
+            Video Consult
+          </button>
         </div>
       </div>
 
@@ -240,47 +337,63 @@ export function DoctorBookingCard({ doctor }: { doctor: DoctorProfile }) {
         </div>
       </div>
 
-      {/* Time Slots */}
+      {/* Dynamic Time Slots */}
       <div className="mt-4 space-y-3">
         <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
           <Clock className="h-3.5 w-3.5 text-[#0D9488]" />
           Available Time Slots
         </p>
-        {SLOT_GROUPS.map((group) => (
-          <div key={group.label}>
-            <p className="mb-1.5 text-[11px] font-medium text-slate-400">
-              {group.label}
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {group.slots.map((slot) => {
-                const active = selectedTime === slot;
-                return (
-                  <button
-                    key={slot}
-                    type="button"
-                    onClick={() => setSelectedTime(slot)}
-                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                      active
-                        ? "border-[#0D9488] bg-teal-50 text-[#0D9488] font-semibold"
-                        : "border-slate-200 bg-white text-slate-600 hover:border-teal-300"
-                    }`}
-                  >
-                    {slot}
-                  </button>
-                );
-              })}
-            </div>
+
+        {loadingSlots ? (
+          <div className="flex items-center justify-center rounded-xl border border-dashed border-slate-200 py-6 text-xs text-slate-500">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#0D9488]" />
+            Checking live slots...
           </div>
-        ))}
+        ) : slotGroups.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-5 text-center text-xs text-slate-500">
+            No schedule available on this day (try Mon–Fri).
+          </div>
+        ) : (
+          slotGroups.map((group) => (
+            <div key={group.label}>
+              <p className="mb-1.5 text-[11px] font-medium text-slate-400">
+                {group.label}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {group.slots.map((slot) => {
+                  const active = selectedSlot?.starts_at === slot.starts_at;
+                  return (
+                    <button
+                      key={slot.starts_at}
+                      type="button"
+                      disabled={!slot.available}
+                      onClick={() => setSelectedSlot(slot)}
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                        !slot.available
+                          ? "cursor-not-allowed border-slate-100 bg-slate-100 text-slate-400 line-through"
+                          : active
+                            ? "border-[#0D9488] bg-teal-50 font-semibold text-[#0D9488]"
+                            : "border-slate-200 bg-white text-slate-600 hover:border-teal-300"
+                      }`}
+                    >
+                      {slot.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))
+        )}
       </div>
 
-      {/* Note for Appointment */}
+      {/* Note */}
       <div className="mt-4">
         <label
           htmlFor="appt-note"
           className="mb-1.5 block text-xs font-semibold text-slate-700"
         >
-          Note for Appointment <span className="font-normal text-slate-400">(optional)</span>
+          Note for Appointment{" "}
+          <span className="font-normal text-slate-400">(optional)</span>
         </label>
         <textarea
           id="appt-note"
@@ -292,16 +405,27 @@ export function DoctorBookingCard({ doctor }: { doctor: DoctorProfile }) {
         />
       </div>
 
+      {error && (
+        <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
       <button
         type="submit"
-        className="mt-5 w-full rounded-lg bg-[#0D9488] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0F766E]"
+        disabled={submitting || !selectedSlot}
+        className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#0D9488] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0F766E] disabled:cursor-not-allowed disabled:opacity-50"
       >
-        Proceed to Booking (${doctor.fee})
+        {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+        {submitting
+          ? "Booking..."
+          : `Proceed to Booking ($${Number(doctor.consultation_fee).toFixed(0)})`}
       </button>
 
       <p className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
         <ShieldCheck className="h-3.5 w-3.5 text-[#0D9488]" />
-        Free cancellation up to 2 hours before visit
+        Double-booking prevented at database level
       </p>
     </form>
   );

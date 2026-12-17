@@ -18,22 +18,24 @@ import {
   Users,
 } from "lucide-react";
 import { HeroQuickBooking } from "@/components/HeroQuickBooking";
+import { PLATFORM_STATS } from "@/data/saasData";
 import {
-  DOCTORS,
-  PLATFORM_STATS,
-  SPECIALTIES,
-  type SpecialtyId,
-  TESTIMONIALS,
-} from "@/data/saasData";
+  fetchDoctors,
+  fetchFeaturedTestimonials,
+  fetchSpecialties,
+} from "@/services/saasApi";
 
-const SPECIALTY_ICON: Record<SpecialtyId, typeof Stethoscope> = {
-  "general-medicine": Stethoscope,
-  cardiology: HeartPulse,
-  pediatrics: Baby,
-  orthopedics: Bone,
-  dermatology: Sparkles,
-  neurology: Brain,
-};
+export const dynamic = "force-dynamic";
+
+function resolveSpecialtyIcon(name: string) {
+  const key = name.toLowerCase();
+  if (key.includes("cardio")) return HeartPulse;
+  if (key.includes("pediat")) return Baby;
+  if (key.includes("ortho")) return Bone;
+  if (key.includes("derma")) return Sparkles;
+  if (key.includes("neuro")) return Brain;
+  return Stethoscope;
+}
 
 const TRUST_HIGHLIGHTS = [
   {
@@ -58,8 +60,19 @@ const TRUST_HIGHLIGHTS = [
   },
 ];
 
-export default function HomePage() {
-  const topDoctors = DOCTORS.slice(0, 4);
+export default async function HomePage() {
+  const [specialtiesRes, doctorsRes, testimonialsRes] = await Promise.allSettled([
+    fetchSpecialties(),
+    fetchDoctors({ sort: "rating" }),
+    fetchFeaturedTestimonials(3),
+  ]);
+
+  const specialties =
+    specialtiesRes.status === "fulfilled" ? specialtiesRes.value : [];
+  const topDoctors =
+    doctorsRes.status === "fulfilled" ? doctorsRes.value.slice(0, 4) : [];
+  const testimonials =
+    testimonialsRes.status === "fulfilled" ? testimonialsRes.value : [];
 
   return (
     <main className="bg-white">
@@ -99,7 +112,7 @@ export default function HomePage() {
                   <input
                     type="text"
                     name="q"
-                    placeholder="Doctor or specialty..."
+                    placeholder="Doctor, specialty, or city..."
                     className="w-full bg-transparent py-1.5 text-sm text-[#0F172A] placeholder:text-slate-400 outline-none"
                   />
                 </div>
@@ -222,12 +235,12 @@ export default function HomePage() {
         </div>
 
         <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {SPECIALTIES.map((sp) => {
-            const Icon = SPECIALTY_ICON[sp.id];
+          {specialties.map((sp) => {
+            const Icon = resolveSpecialtyIcon(sp.name);
             return (
               <Link
                 key={sp.id}
-                href={`/doctors?specialty=${sp.id}`}
+                href={`/doctors?specialty_id=${sp.id}`}
                 className="group flex items-start gap-4 rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-[#0D9488]/40 hover:shadow-md hover:shadow-teal-900/5"
               >
                 <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-[#0D9488] transition group-hover:bg-[#0D9488] group-hover:text-white">
@@ -239,7 +252,7 @@ export default function HomePage() {
                       {sp.name}
                     </h3>
                     <span className="shrink-0 text-[11px] font-medium text-slate-400">
-                      {sp.doctorCount} doctors
+                      {sp.doctor_count} doctor{sp.doctor_count === 1 ? "" : "s"}
                     </span>
                   </div>
                   <p className="mt-1 text-xs leading-relaxed text-slate-600">
@@ -282,11 +295,11 @@ export default function HomePage() {
                 <div className="relative h-48 w-full bg-slate-100">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={doc.image}
-                    alt={doc.name}
+                    src={doc.profile_pic_url || "/doctors/gp.png"}
+                    alt={doc.full_name}
                     className="h-full w-full object-cover object-top"
                   />
-                  {doc.verified && (
+                  {doc.is_verified && (
                     <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-0.5 text-[11px] font-semibold text-[#0D9488] shadow-xs">
                       <BadgeCheck className="h-3.5 w-3.5" />
                       Verified
@@ -296,20 +309,23 @@ export default function HomePage() {
 
                 <div className="flex flex-1 flex-col p-4">
                   <span className="text-xs font-semibold text-[#0284C7]">
-                    {doc.specialty}
+                    {doc.specialty_name}
                   </span>
                   <h3 className="mt-0.5 text-base font-bold text-[#0F172A]">
-                    {doc.name}
+                    {doc.full_name}
                   </h3>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    {doc.experienceYears} years experience · ${doc.fee} / visit
+                    {doc.experience_years} years experience · $
+                    {Number(doc.consultation_fee).toFixed(0)} / visit
                   </p>
 
                   <div className="mt-2.5 flex items-center gap-1.5 text-xs">
                     <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
-                    <span className="font-bold text-[#0F172A]">{doc.rating}</span>
+                    <span className="font-bold text-[#0F172A]">
+                      {Number(doc.rating_avg).toFixed(1)}
+                    </span>
                     <span className="text-slate-400">
-                      ({doc.reviewsCount} reviews)
+                      ({doc.total_reviews} review{doc.total_reviews === 1 ? "" : "s"})
                     </span>
                   </div>
 
@@ -384,61 +400,73 @@ export default function HomePage() {
       </section>
 
       {/* Testimonials */}
-      <section
-        id="testimonials"
-        className="mx-auto max-w-7xl px-4 pb-8 pt-2 sm:px-6 lg:px-8"
-      >
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h2 className="text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
-              Testimonials
-            </h2>
-            <p className="mt-1.5 text-sm text-slate-600">
-              What patients say about booking and managing care with Medico.
-            </p>
-          </div>
-          <Link
-            href="/doctors"
-            className="text-sm font-semibold text-[#0D9488] hover:text-[#0F766E]"
-          >
-            View All Reviews →
-          </Link>
-        </div>
-
-        <div className="mt-8 grid gap-5 md:grid-cols-3">
-          {TESTIMONIALS.map((item) => (
-            <div
-              key={item.id}
-              className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-xs"
-            >
-              <div>
-                <div className="flex items-center gap-0.5 text-amber-400">
-                  {Array.from({ length: item.rating }).map((_, idx) => (
-                    <Star
-                      key={idx}
-                      className="h-4 w-4 fill-amber-400 text-amber-400"
-                    />
-                  ))}
-                </div>
-                <p className="mt-4 text-sm leading-relaxed text-slate-600">
-                  &ldquo;{item.quote}&rdquo;
-                </p>
-              </div>
-              <div className="mt-5 flex items-center gap-3 border-t border-slate-100 pt-4">
-                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-teal-50 text-xs font-bold text-[#0D9488]">
-                  {item.initials}
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-[#0F172A]">
-                    {item.name}
-                  </p>
-                  <p className="text-xs text-slate-500">{item.role}</p>
-                </div>
-              </div>
+      {testimonials.length > 0 && (
+        <section
+          id="testimonials"
+          className="mx-auto max-w-7xl px-4 pb-8 pt-2 sm:px-6 lg:px-8"
+        >
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h2 className="text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
+                Testimonials
+              </h2>
+              <p className="mt-1.5 text-sm text-slate-600">
+                Verified feedback from patients who booked with Medico.
+              </p>
             </div>
-          ))}
-        </div>
-      </section>
+            <Link
+              href="/doctors"
+              className="text-sm font-semibold text-[#0D9488] hover:text-[#0F766E]"
+            >
+              View All Reviews →
+            </Link>
+          </div>
+
+          <div className="mt-8 grid gap-5 md:grid-cols-3">
+            {testimonials.map((item) => {
+              const initials = item.patient_name
+                .split(" ")
+                .map((p) => p[0])
+                .join("")
+                .slice(0, 2)
+                .toUpperCase();
+              return (
+                <div
+                  key={item.id}
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-xs"
+                >
+                  <div>
+                    <div className="flex items-center gap-0.5 text-amber-400">
+                      {Array.from({ length: item.rating }).map((_, idx) => (
+                        <Star
+                          key={idx}
+                          className="h-4 w-4 fill-amber-400 text-amber-400"
+                        />
+                      ))}
+                    </div>
+                    <p className="mt-4 text-sm leading-relaxed text-slate-600">
+                      &ldquo;{item.comment}&rdquo;
+                    </p>
+                  </div>
+                  <div className="mt-5 flex items-center gap-3 border-t border-slate-100 pt-4">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-full bg-teal-50 text-xs font-bold text-[#0D9488]">
+                      {initials}
+                    </div>
+                    <div>
+                      <p className="text-sm font-bold text-[#0F172A]">
+                        {item.patient_name}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Verified visit with {item.doctor_name}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </main>
   );
 }

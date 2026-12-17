@@ -1,9 +1,14 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Calendar, Clock, Stethoscope } from "lucide-react";
-import { DOCTORS, SPECIALTIES } from "@/data/saasData";
+import {
+  type ApiDoctorListItem,
+  type ApiSpecialty,
+  fetchDoctors,
+  fetchSpecialties,
+} from "@/services/saasApi";
 
 const TIME_SLOTS = [
   "09:30 AM",
@@ -15,30 +20,73 @@ const TIME_SLOTS = [
 
 export function HeroQuickBooking() {
   const router = useRouter();
-  const [specialtyId, setSpecialtyId] = useState<string>("cardiology");
-  const [selectedDoctorId, setSelectedDoctorId] = useState<string>(
-    DOCTORS[0].id
-  );
+  const [specialties, setSpecialties] = useState<ApiSpecialty[]>([]);
+  const [doctors, setDoctors] = useState<ApiDoctorListItem[]>([]);
+  const [specialtyId, setSpecialtyId] = useState<string>("");
+  const [selectedDoctorId, setSelectedDoctorId] = useState<string>("");
   const [date, setDate] = useState<string>(() => {
     const d = new Date();
-    d.setDate(d.getDate() + 1);
-    return d.toISOString().split("T")[0];
+    const next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+    const y = next.getFullYear();
+    const m = String(next.getMonth() + 1).padStart(2, "0");
+    const day = String(next.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
   });
   const [timeSlot, setTimeSlot] = useState<string>(TIME_SLOTS[2]);
 
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([fetchSpecialties(), fetchDoctors({ sort: "rating" })])
+      .then(([spList, docList]) => {
+        if (cancelled) return;
+        setSpecialties(spList);
+        setDoctors(docList);
+        if (spList.length > 0) {
+          const defaultSp =
+            spList.find((s) => s.name.toLowerCase() === "cardiology") ??
+            spList[0];
+          setSpecialtyId(String(defaultSp.id));
+          const matchingDoc =
+            docList.find((d) => d.specialty_id === defaultSp.id) ?? docList[0];
+          if (matchingDoc) setSelectedDoctorId(String(matchingDoc.id));
+        } else if (docList.length > 0) {
+          setSelectedDoctorId(String(docList[0].id));
+        }
+      })
+      .catch(() => {
+        // Keep form interactive even if backend is waking up
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const filteredDoctors = useMemo(() => {
-    const matches = DOCTORS.filter((d) => d.specialtyId === specialtyId);
-    return matches.length > 0 ? matches : DOCTORS;
-  }, [specialtyId]);
+    if (!specialtyId) return doctors;
+    const matches = doctors.filter(
+      (d) => String(d.specialty_id) === specialtyId
+    );
+    return matches.length > 0 ? matches : doctors;
+  }, [doctors, specialtyId]);
 
   const handleSpecialtyChange = (nextSpecialtyId: string) => {
     setSpecialtyId(nextSpecialtyId);
-    const firstMatch = DOCTORS.find((d) => d.specialtyId === nextSpecialtyId);
-    setSelectedDoctorId(firstMatch ? firstMatch.id : DOCTORS[0].id);
+    const firstMatch = doctors.find(
+      (d) => String(d.specialty_id) === nextSpecialtyId
+    );
+    setSelectedDoctorId(
+      firstMatch ? String(firstMatch.id) : doctors[0] ? String(doctors[0].id) : ""
+    );
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedDoctorId) {
+      router.push(
+        specialtyId ? `/doctors?specialty_id=${specialtyId}` : "/doctors"
+      );
+      return;
+    }
     const params = new URLSearchParams({
       date,
       time: timeSlot,
@@ -56,7 +104,7 @@ export function HeroQuickBooking() {
           <h2 className="text-base font-bold text-[#0F172A]">
             Book an Appointment
           </h2>
-          <p className="text-xs text-slate-500">Quick form · Instant confirmation</p>
+          <p className="text-xs text-slate-500">Live slots · Instant confirmation</p>
         </div>
       </div>
 
@@ -74,11 +122,15 @@ export function HeroQuickBooking() {
             onChange={(e) => handleSpecialtyChange(e.target.value)}
             className="w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-sm text-[#0F172A] outline-none transition focus:border-[#0D9488] focus:bg-white focus:ring-2 focus:ring-teal-500/15"
           >
-            {SPECIALTIES.map((sp) => (
-              <option key={sp.id} value={sp.id}>
-                {sp.name}
-              </option>
-            ))}
+            {specialties.length === 0 ? (
+              <option value="">Loading specialties...</option>
+            ) : (
+              specialties.map((sp) => (
+                <option key={sp.id} value={String(sp.id)}>
+                  {sp.name}
+                </option>
+              ))
+            )}
           </select>
         </div>
 
@@ -95,11 +147,15 @@ export function HeroQuickBooking() {
             onChange={(e) => setSelectedDoctorId(e.target.value)}
             className="w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-sm text-[#0F172A] outline-none transition focus:border-[#0D9488] focus:bg-white focus:ring-2 focus:ring-teal-500/15"
           >
-            {filteredDoctors.map((doc) => (
-              <option key={doc.id} value={doc.id}>
-                {doc.name} (${doc.fee})
-              </option>
-            ))}
+            {filteredDoctors.length === 0 ? (
+              <option value="">Loading doctors...</option>
+            ) : (
+              filteredDoctors.map((doc) => (
+                <option key={doc.id} value={String(doc.id)}>
+                  {doc.full_name} (${Number(doc.consultation_fee).toFixed(0)})
+                </option>
+              ))
+            )}
           </select>
         </div>
 
