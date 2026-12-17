@@ -2,11 +2,11 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { LogOut, Menu, User, X } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 
-const NAV_LINKS = [
+const PATIENT_NAV_LINKS = [
   { href: "/", label: "Home" },
   { href: "/doctors", label: "Find Doctors" },
   { href: "/#specialties", label: "Specialties" },
@@ -15,9 +15,15 @@ const NAV_LINKS = [
   { href: "/dashboard", label: "Dashboard" },
 ];
 
-export function MedicoLogo() {
+export function MedicoLogo({
+  portalLabel = "PATIENT PORTAL",
+  href = "/",
+}: {
+  portalLabel?: string;
+  href?: string;
+}) {
   return (
-    <Link href="/" className="group flex items-center gap-2.5">
+    <Link href={href} className="group flex items-center gap-2.5">
       <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#0D9488] to-[#0284C7] text-white shadow-sm transition group-hover:scale-105">
         <svg
           viewBox="0 0 24 24"
@@ -37,7 +43,7 @@ export function MedicoLogo() {
           Medico
         </span>
         <span className="mt-0.5 text-[10px] font-semibold tracking-wide text-[#0D9488]">
-          PATIENT PORTAL
+          {portalLabel}
         </span>
       </div>
     </Link>
@@ -46,59 +52,80 @@ export function MedicoLogo() {
 
 export function Navbar() {
   const pathname = usePathname();
+  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const { user, openAuthModal, logout } = useAuth();
+
+  const isDoctorUser = user?.role === "DOCTOR";
+  const navLinks = isDoctorUser ? [] : PATIENT_NAV_LINKS;
+
+  const isLinkActive = (href: string) => {
+    if (href === "/") return pathname === "/";
+    if (href === "/doctor") return pathname === "/doctor";
+    if (href === "/doctors") {
+      return pathname === "/doctors" || pathname.startsWith("/doctors/");
+    }
+    if (href.startsWith("/#")) return false;
+    return pathname.startsWith(href);
+  };
+
+  const handleLogout = () => {
+    const wasDoctor = isDoctorUser;
+    logout();
+    if (wasDoctor) {
+      router.push("/");
+    }
+  };
 
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-        <MedicoLogo />
+        <MedicoLogo
+          portalLabel={isDoctorUser ? "DOCTOR PORTAL" : "PATIENT PORTAL"}
+          href={isDoctorUser ? "/doctor" : "/"}
+        />
 
-        {/* Desktop navigation */}
-        <nav
-          className="hidden items-center gap-1 lg:flex"
-          aria-label="Main navigation"
-        >
-          {NAV_LINKS.map((link) => {
-            const isActive =
-              link.href === "/"
-                ? pathname === "/"
-                : link.href.startsWith("/#")
-                  ? false
-                  : pathname.startsWith(link.href);
-
-            return (
-              <Link
-                key={link.href}
-                href={link.href}
-                className={`rounded-lg px-3 py-2 text-sm font-medium transition ${
-                  isActive
-                    ? "bg-teal-50 text-[#0D9488]"
-                    : "text-slate-600 hover:bg-slate-50 hover:text-[#0F172A]"
-                }`}
-              >
-                {link.label}
-              </Link>
-            );
-          })}
-        </nav>
+        {/* Desktop navigation (Patient/Guest only; Doctor uses left sidebar) */}
+        {navLinks.length > 0 && (
+          <nav
+            className="hidden items-center gap-1 lg:flex"
+            aria-label="Main navigation"
+          >
+            {navLinks.map((link) => {
+              const active = isLinkActive(link.href);
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  className={`rounded-lg px-3 py-2 text-sm font-medium transition ${
+                    active
+                      ? "bg-teal-50 text-[#0D9488]"
+                      : "text-slate-600 hover:bg-slate-50 hover:text-[#0F172A]"
+                  }`}
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
+          </nav>
+        )}
 
         {/* Right Auth & CTA */}
         <div className="flex items-center gap-2.5">
           {user ? (
             <div className="hidden items-center gap-2 sm:flex">
               <Link
-                href="/dashboard"
+                href={isDoctorUser ? "/doctor/profile" : "/dashboard"}
                 className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#0F172A] transition hover:border-teal-300"
               >
                 <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0D9488] text-[10px] font-bold text-white">
                   {user.full_name.charAt(0).toUpperCase()}
                 </span>
-                <span className="max-w-[110px] truncate">{user.full_name}</span>
+                <span className="max-w-[140px] truncate">{user.full_name}</span>
               </Link>
               <button
                 type="button"
-                onClick={logout}
+                onClick={handleLogout}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-rose-600"
                 title="Sign out"
               >
@@ -144,21 +171,15 @@ export function Navbar() {
       {mobileOpen && (
         <div className="border-t border-slate-200 bg-white px-4 py-3 lg:hidden">
           <nav className="flex flex-col gap-1">
-            {NAV_LINKS.map((link) => {
-              const isActive =
-                link.href === "/"
-                  ? pathname === "/"
-                  : link.href.startsWith("/#")
-                    ? false
-                    : pathname.startsWith(link.href);
-
+            {navLinks.map((link) => {
+              const active = isLinkActive(link.href);
               return (
                 <Link
                   key={link.href}
                   href={link.href}
                   onClick={() => setMobileOpen(false)}
                   className={`rounded-lg px-3.5 py-2.5 text-sm font-medium ${
-                    isActive
+                    active
                       ? "bg-teal-50 text-[#0D9488]"
                       : "text-slate-700 hover:bg-slate-50"
                   }`}
@@ -178,8 +199,8 @@ export function Navbar() {
                   <button
                     type="button"
                     onClick={() => {
-                      logout();
                       setMobileOpen(false);
+                      handleLogout();
                     }}
                     className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-rose-600"
                   >

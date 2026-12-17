@@ -5,18 +5,12 @@ import { useRouter } from "next/navigation";
 import { Calendar, Clock, Stethoscope } from "lucide-react";
 import {
   type ApiDoctorListItem,
+  type ApiSlotItem,
   type ApiSpecialty,
   fetchDoctors,
+  fetchDoctorSlots,
   fetchSpecialties,
 } from "@/services/saasApi";
-
-const TIME_SLOTS = [
-  "09:30 AM",
-  "11:00 AM",
-  "02:30 PM",
-  "04:00 PM",
-  "05:30 PM",
-];
 
 export function HeroQuickBooking() {
   const router = useRouter();
@@ -32,7 +26,9 @@ export function HeroQuickBooking() {
     const day = String(next.getDate()).padStart(2, "0");
     return `${y}-${m}-${day}`;
   });
-  const [timeSlot, setTimeSlot] = useState<string>(TIME_SLOTS[2]);
+  const [availableSlots, setAvailableSlots] = useState<ApiSlotItem[]>([]);
+  const [loadingSlots, setLoadingSlots] = useState<boolean>(false);
+  const [timeSlot, setTimeSlot] = useState<string>("");
 
   useEffect(() => {
     let cancelled = false;
@@ -61,6 +57,37 @@ export function HeroQuickBooking() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!selectedDoctorId || !date) {
+      setAvailableSlots([]);
+      setTimeSlot("");
+      return;
+    }
+    let cancelled = false;
+    setLoadingSlots(true);
+    fetchDoctorSlots(Number(selectedDoctorId), date)
+      .then((res) => {
+        if (cancelled) return;
+        const open = [...res.morning, ...res.afternoon, ...res.evening].filter(
+          (s) => s.available
+        );
+        setAvailableSlots(open);
+        setTimeSlot(open[0]?.label ?? "");
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAvailableSlots([]);
+          setTimeSlot("");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSlots(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDoctorId, date]);
+
   const filteredDoctors = useMemo(() => {
     if (!specialtyId) return doctors;
     const matches = doctors.filter(
@@ -87,10 +114,8 @@ export function HeroQuickBooking() {
       );
       return;
     }
-    const params = new URLSearchParams({
-      date,
-      time: timeSlot,
-    });
+    const params = new URLSearchParams({ date });
+    if (timeSlot) params.set("time", timeSlot);
     router.push(`/doctors/${selectedDoctorId}?${params.toString()}`);
   };
 
@@ -188,14 +213,21 @@ export function HeroQuickBooking() {
             <select
               id="hero-time"
               value={timeSlot}
+              disabled={loadingSlots || availableSlots.length === 0}
               onChange={(e) => setTimeSlot(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-2 text-xs text-[#0F172A] outline-none transition focus:border-[#0D9488] focus:bg-white focus:ring-2 focus:ring-teal-500/15 sm:text-sm"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-2 text-xs text-[#0F172A] outline-none transition focus:border-[#0D9488] focus:bg-white focus:ring-2 focus:ring-teal-500/15 disabled:opacity-60 sm:text-sm"
             >
-              {TIME_SLOTS.map((slot) => (
-                <option key={slot} value={slot}>
-                  {slot}
-                </option>
-              ))}
+              {loadingSlots ? (
+                <option value="">Loading...</option>
+              ) : availableSlots.length === 0 ? (
+                <option value="">No slots on this day</option>
+              ) : (
+                availableSlots.map((slot) => (
+                  <option key={slot.starts_at} value={slot.label}>
+                    {slot.label}
+                  </option>
+                ))
+              )}
             </select>
           </div>
         </div>

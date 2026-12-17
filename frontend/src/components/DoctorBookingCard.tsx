@@ -158,6 +158,11 @@ export function DoctorBookingCard({ doctor }: { doctor: ApiDoctorDetail }) {
       return;
     }
 
+    if (user.role !== "PATIENT") {
+      setError("Doctor accounts cannot book patient appointments. Please sign in with a Patient account.");
+      return;
+    }
+
     await submitBooking();
   };
 

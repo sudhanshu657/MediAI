@@ -21,6 +21,7 @@ from app.db.saas_models import (
     Review,
     Specialty,
     User,
+    UserRole,
 )
 from app.schemas.saas import (
     AppointmentCreateRequest,
@@ -42,6 +43,15 @@ from app.schemas.saas import (
 )
 
 saas_router = APIRouter(prefix="/api/v1/saas", tags=["SaaS Appointments"])
+
+
+def get_current_patient(current_user: User = Depends(get_current_user)) -> User:
+    if current_user.role != UserRole.PATIENT:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This action is only available to Patient accounts.",
+        )
+    return current_user
 
 
 def _to_clinic_summary(clinic: Clinic) -> ClinicSummaryOut:
@@ -319,7 +329,7 @@ def get_doctor_slots(
 )
 def create_appointment(
     payload: AppointmentCreateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_patient),
     db: Session = Depends(get_db),
 ):
     if payload.ends_at <= payload.starts_at:
@@ -407,7 +417,7 @@ def create_appointment(
 @saas_router.get("/appointments", response_model=list[AppointmentOut])
 def list_appointments(
     status_filter: AppointmentStatus | None = Query(default=None, alias="status"),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_patient),
     db: Session = Depends(get_db),
 ):
     patient = current_user
@@ -433,7 +443,7 @@ def list_appointments(
 )
 def cancel_appointment(
     appointment_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_patient),
     db: Session = Depends(get_db),
 ):
     apt = db.scalars(
@@ -466,7 +476,7 @@ def cancel_appointment(
 
 @saas_router.get("/dashboard", response_model=DashboardResponse)
 def get_patient_dashboard(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_patient),
     db: Session = Depends(get_db),
 ):
     patient = current_user
@@ -546,7 +556,7 @@ def get_patient_dashboard(
 )
 def create_review(
     payload: ReviewCreateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_patient),
     db: Session = Depends(get_db),
 ):
     apt = db.scalars(
@@ -630,7 +640,7 @@ def list_featured_testimonials(
 
 @saas_router.get("/profile", response_model=PatientProfileOut)
 def get_patient_profile(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_patient),
 ):
     patient = current_user
     return PatientProfileOut(
@@ -646,7 +656,7 @@ def get_patient_profile(
 @saas_router.put("/profile", response_model=PatientProfileOut)
 def update_patient_profile(
     payload: PatientProfileUpdateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_patient),
     db: Session = Depends(get_db),
 ):
     patient = current_user

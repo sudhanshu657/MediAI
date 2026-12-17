@@ -113,6 +113,10 @@ export function DashboardClient() {
       });
       return;
     }
+    if (user.role !== "PATIENT") {
+      setLoading(false);
+      return;
+    }
     void loadData();
   }, [ready, user, loadData, openAuthModal]);
 
@@ -576,7 +580,7 @@ export function DashboardClient() {
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Left Sidebar */}
-          <aside className="lg:col-span-3 xl:col-span-2">
+          <aside className="min-w-0 lg:col-span-3 xl:col-span-2">
             <div className="sticky top-24 space-y-4">
               <nav
                 className="flex gap-1 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-xs lg:flex-col lg:overflow-visible"
@@ -628,7 +632,7 @@ export function DashboardClient() {
           </aside>
 
           {/* Main Area */}
-          <div className="lg:col-span-9 xl:col-span-10">
+          <div className="min-w-0 lg:col-span-9 xl:col-span-10">
             <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h1 className="text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl">
@@ -696,6 +700,28 @@ export function DashboardClient() {
                   >
                     Create Account
                   </button>
+                </div>
+              </section>
+            ) : user.role !== "PATIENT" ? (
+              <section className="rounded-2xl border border-amber-200 bg-white p-10 text-center shadow-xs">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 text-amber-600">
+                  <Lock className="h-6 w-6" />
+                </div>
+                <h2 className="mt-4 text-lg font-bold text-[#0F172A]">
+                  Patient Portal Only
+                </h2>
+                <p className="mx-auto mt-1.5 max-w-md text-sm text-slate-500">
+                  You are signed in with a <strong>{user.role}</strong>{" "}
+                  account. Doctors cannot access patient dashboards or book as
+                  patients.
+                </p>
+                <div className="mt-6 flex justify-center gap-3">
+                  <Link
+                    href="/doctor"
+                    className="rounded-lg bg-[#0D9488] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0F766E]"
+                  >
+                    Go to Doctor Portal
+                  </Link>
                 </div>
               </section>
             ) : loading ? (

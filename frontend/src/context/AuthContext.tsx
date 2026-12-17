@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import React, {
   createContext,
   useCallback,
@@ -55,6 +56,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [ready, setReady] = useState<boolean>(false);
@@ -110,9 +112,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       pendingCallbackRef.current = null;
       setModalOpen(false);
       setModalReason(null);
-      if (cb) cb();
+      if (cb) {
+        cb();
+      } else if (nextUser.role === "DOCTOR") {
+        router.push("/doctor");
+      }
     },
-    [persistSession]
+    [persistSession, router]
   );
 
   const loginWithEmail = useCallback(
