@@ -3,6 +3,7 @@ import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.admin_routes import admin_router
 from app.api.auth_routes import auth_router
 from app.api.consult_routes import consult_router
 from app.api.doctor_routes import doctor_router
@@ -52,3 +53,4 @@ app.include_router(consult_router)
 app.include_router(auth_router)
 app.include_router(saas_router)
 app.include_router(doctor_router)
+app.include_router(admin_router)

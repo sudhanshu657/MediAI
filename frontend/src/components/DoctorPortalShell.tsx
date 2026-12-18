@@ -49,6 +49,7 @@ export function DoctorPortalShell({
     if (!user) {
       openAuthModal({
         mode: "signin",
+        role: "DOCTOR",
         reason:
           "Sign in with your Doctor account (e.g. oberoisudhanshu215@gmail.com).",
       });
@@ -128,6 +129,7 @@ export function DoctorPortalShell({
                   onClick={() =>
                     openAuthModal({
                       mode: "signin",
+                      role: "DOCTOR",
                       reason:
                         "Sign in with your Doctor account (oberoisudhanshu215@gmail.com).",
                     })

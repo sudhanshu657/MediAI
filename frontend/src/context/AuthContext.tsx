@@ -25,9 +25,11 @@ export type AuthUser = {
 };
 
 export type AuthModalMode = "signin" | "signup";
+export type AuthRoleOption = "PATIENT" | "DOCTOR" | "ADMIN";
 
 interface OpenModalOptions {
   mode?: AuthModalMode;
+  role?: AuthRoleOption;
   reason?: string;
   onSuccess?: () => void;
 }
@@ -38,11 +40,17 @@ interface AuthContextValue {
   ready: boolean;
   modalOpen: boolean;
   modalMode: AuthModalMode;
+  modalRole: AuthRoleOption;
   modalReason: string | null;
   setModalMode: (mode: AuthModalMode) => void;
+  setModalRole: (role: AuthRoleOption) => void;
   openAuthModal: (options?: OpenModalOptions) => void;
   closeAuthModal: () => void;
-  loginWithEmail: (email: string, password: string) => Promise<void>;
+  loginWithEmail: (
+    email: string,
+    password: string,
+    expectedRole?: AuthRoleOption
+  ) => Promise<void>;
   signupPatient: (payload: {
     full_name: string;
     email: string;
@@ -63,6 +71,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [modalMode, setModalMode] = useState<AuthModalMode>("signin");
+  const [modalRole, setModalRole] = useState<AuthRoleOption>("PATIENT");
   const [modalReason, setModalReason] = useState<string | null>(null);
   const pendingCallbackRef = useRef<(() => void) | null>(null);
 
@@ -93,7 +102,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const openAuthModal = useCallback((options?: OpenModalOptions) => {
-    setModalMode(options?.mode ?? "signin");
+    const nextRole = options?.role ?? "PATIENT";
+    setModalRole(nextRole);
+    setModalMode(
+      nextRole === "PATIENT" ? (options?.mode ?? "signin") : "signin"
+    );
     setModalReason(options?.reason ?? null);
     pendingCallbackRef.current = options?.onSuccess ?? null;
     setModalOpen(true);
@@ -114,6 +127,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setModalReason(null);
       if (cb) {
         cb();
+      } else if (nextUser.role === "ADMIN") {
+        router.push("/admin");
       } else if (nextUser.role === "DOCTOR") {
         router.push("/doctor");
       }
@@ -122,11 +137,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loginWithEmail = useCallback(
-    async (email: string, password: string) => {
+    async (
+      email: string,
+      password: string,
+      expectedRole?: AuthRoleOption
+    ) => {
       const res = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({
+          email,
+          password,
+          expected_role: expectedRole ?? null,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -198,8 +221,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ready,
         modalOpen,
         modalMode,
+        modalRole,
         modalReason,
         setModalMode,
+        setModalRole,
         openAuthModal,
         closeAuthModal,
         loginWithEmail,

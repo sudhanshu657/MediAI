@@ -40,6 +40,7 @@ class SignupRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: str = Field(min_length=5, max_length=150)
     password: str = Field(min_length=1, max_length=128)
+    expected_role: UserRole | None = None
 
 
 def get_current_user(
@@ -139,6 +140,12 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
+        )
+
+    if payload.expected_role is not None and user.role != payload.expected_role:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"This account is registered as {user.role.value}. Please select the {user.role.value.title()} role to sign in.",
         )
 
     token = create_access_token(user.id, user.role.value)

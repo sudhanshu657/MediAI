@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LogOut, Menu, User, X } from "lucide-react";
+import { ChevronDown, LogOut, Menu, Settings, User, X } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 
 const PATIENT_NAV_LINKS = [
@@ -54,10 +54,12 @@ export function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const { user, openAuthModal, logout } = useAuth();
 
   const isDoctorUser = user?.role === "DOCTOR";
-  const navLinks = isDoctorUser ? [] : PATIENT_NAV_LINKS;
+  const isAdminUser = user?.role === "ADMIN";
+  const navLinks = isDoctorUser || isAdminUser ? [] : PATIENT_NAV_LINKS;
 
   const isLinkActive = (href: string) => {
     if (href === "/") return pathname === "/";
@@ -70,9 +72,9 @@ export function Navbar() {
   };
 
   const handleLogout = () => {
-    const wasDoctor = isDoctorUser;
+    const wasStaff = isDoctorUser || isAdminUser;
     logout();
-    if (wasDoctor) {
+    if (wasStaff) {
       router.push("/");
     }
   };
@@ -81,8 +83,14 @@ export function Navbar() {
     <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
         <MedicoLogo
-          portalLabel={isDoctorUser ? "DOCTOR PORTAL" : "PATIENT PORTAL"}
-          href={isDoctorUser ? "/doctor" : "/"}
+          portalLabel={
+            isAdminUser
+              ? "ADMIN PORTAL"
+              : isDoctorUser
+                ? "DOCTOR PORTAL"
+                : "PATIENT PORTAL"
+          }
+          href={isAdminUser ? "/admin" : isDoctorUser ? "/doctor" : "/"}
         />
 
         {/* Desktop navigation (Patient/Guest only; Doctor uses left sidebar) */}
@@ -113,26 +121,72 @@ export function Navbar() {
         {/* Right Auth & CTA */}
         <div className="flex items-center gap-2.5">
           {user ? (
-            <div className="hidden items-center gap-2 sm:flex">
-              <Link
-                href={isDoctorUser ? "/doctor/profile" : "/dashboard"}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#0F172A] transition hover:border-teal-300"
-              >
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0D9488] text-[10px] font-bold text-white">
-                  {user.full_name.charAt(0).toUpperCase()}
-                </span>
-                <span className="max-w-[140px] truncate">{user.full_name}</span>
-              </Link>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-rose-600"
-                title="Sign out"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                Sign Out
-              </button>
-            </div>
+            isAdminUser ? (
+              <div className="relative hidden sm:block">
+                <button
+                  type="button"
+                  onClick={() => setAdminMenuOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#0F172A] transition hover:border-teal-300"
+                >
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0D9488] text-[10px] font-bold text-white">
+                    {user.full_name.charAt(0).toUpperCase()}
+                  </span>
+                  <span className="max-w-[140px] truncate">{user.full_name}</span>
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+                </button>
+
+                {adminMenuOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setAdminMenuOpen(false)}
+                    />
+                    <div className="absolute right-0 z-50 mt-2 w-48 overflow-hidden rounded-xl border border-slate-200 bg-white py-1.5 shadow-lg">
+                      <Link
+                        href="/admin/settings"
+                        onClick={() => setAdminMenuOpen(false)}
+                        className="flex items-center gap-2.5 px-3.5 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50"
+                      >
+                        <Settings className="h-3.5 w-3.5 text-[#0D9488]" />
+                        Settings &amp; Admins
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdminMenuOpen(false);
+                          handleLogout();
+                        }}
+                        className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        Sign Out
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="hidden items-center gap-2 sm:flex">
+                <Link
+                  href={isDoctorUser ? "/doctor/profile" : "/dashboard"}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#0F172A] transition hover:border-teal-300"
+                >
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0D9488] text-[10px] font-bold text-white">
+                    {user.full_name.charAt(0).toUpperCase()}
+                  </span>
+                  <span className="max-w-[140px] truncate">{user.full_name}</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-rose-600"
+                  title="Sign out"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sign Out
+                </button>
+              </div>
+            )
           ) : (
             <div className="hidden items-center gap-2 sm:flex">
               <button
@@ -191,21 +245,33 @@ export function Navbar() {
 
             <div className="mt-2 border-t border-slate-100 pt-3">
               {user ? (
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#0F172A]">
                     <User className="h-4 w-4 text-[#0D9488]" />
                     {user.full_name}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileOpen(false);
-                      handleLogout();
-                    }}
-                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-rose-600"
-                  >
-                    Sign Out
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {isAdminUser && (
+                      <Link
+                        href="/admin/settings"
+                        onClick={() => setMobileOpen(false)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-[#0F172A]"
+                      >
+                        <Settings className="h-3.5 w-3.5 text-[#0D9488]" />
+                        Settings
+                      </Link>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileOpen(false);
+                        handleLogout();
+                      }}
+                      className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-rose-600"
+                    >
+                      Sign Out
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-2">

@@ -102,6 +102,11 @@ export function Footer() {
                   Doctor Portal
                 </Link>
               </li>
+              <li>
+                <Link href="/admin" className="transition hover:text-[#0D9488]">
+                  Admin Portal
+                </Link>
+              </li>
               <li className="flex items-center gap-1.5 text-xs text-slate-500">
                 <ShieldCheck className="h-4 w-4 text-[#0D9488]" />
                 Encrypted &amp; Privacy-First
