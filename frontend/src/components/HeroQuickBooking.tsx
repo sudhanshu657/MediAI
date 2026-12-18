@@ -39,12 +39,14 @@ export function HeroQuickBooking() {
         setDoctors(docList);
         if (spList.length > 0) {
           const defaultSp =
+            spList.find((s) => docList.some((d) => d.specialty_id === s.id)) ??
             spList.find((s) => s.name.toLowerCase() === "cardiology") ??
             spList[0];
           setSpecialtyId(String(defaultSp.id));
-          const matchingDoc =
-            docList.find((d) => d.specialty_id === defaultSp.id) ?? docList[0];
-          if (matchingDoc) setSelectedDoctorId(String(matchingDoc.id));
+          const matchingDoc = docList.find(
+            (d) => d.specialty_id === defaultSp.id
+          );
+          setSelectedDoctorId(matchingDoc ? String(matchingDoc.id) : "");
         } else if (docList.length > 0) {
           setSelectedDoctorId(String(docList[0].id));
         }
@@ -90,10 +92,7 @@ export function HeroQuickBooking() {
 
   const filteredDoctors = useMemo(() => {
     if (!specialtyId) return doctors;
-    const matches = doctors.filter(
-      (d) => String(d.specialty_id) === specialtyId
-    );
-    return matches.length > 0 ? matches : doctors;
+    return doctors.filter((d) => String(d.specialty_id) === specialtyId);
   }, [doctors, specialtyId]);
 
   const handleSpecialtyChange = (nextSpecialtyId: string) => {
@@ -101,9 +100,7 @@ export function HeroQuickBooking() {
     const firstMatch = doctors.find(
       (d) => String(d.specialty_id) === nextSpecialtyId
     );
-    setSelectedDoctorId(
-      firstMatch ? String(firstMatch.id) : doctors[0] ? String(doctors[0].id) : ""
-    );
+    setSelectedDoctorId(firstMatch ? String(firstMatch.id) : "");
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -169,11 +166,14 @@ export function HeroQuickBooking() {
           <select
             id="hero-doctor"
             value={selectedDoctorId}
+            disabled={doctors.length > 0 && filteredDoctors.length === 0}
             onChange={(e) => setSelectedDoctorId(e.target.value)}
-            className="w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-sm text-[#0F172A] outline-none transition focus:border-[#0D9488] focus:bg-white focus:ring-2 focus:ring-teal-500/15"
+            className="w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-sm text-[#0F172A] outline-none transition focus:border-[#0D9488] focus:bg-white focus:ring-2 focus:ring-teal-500/15 disabled:opacity-60"
           >
-            {filteredDoctors.length === 0 ? (
+            {doctors.length === 0 ? (
               <option value="">Loading doctors...</option>
+            ) : filteredDoctors.length === 0 ? (
+              <option value="">No doctors in this specialty</option>
             ) : (
               filteredDoctors.map((doc) => (
                 <option key={doc.id} value={String(doc.id)}>
