@@ -69,6 +69,7 @@ export interface AdminDoctorAccount {
   full_name: string;
   email: string;
   phone: string | null;
+  profile_pic_url: string | null;
   specialty_id: number;
   specialty_name: string;
   clinic_id: number;
@@ -174,6 +175,7 @@ export async function createAdminDoctor(payload: {
   consultation_fee: number;
   consultation_type: DoctorConsultType;
   bio?: string;
+  profile_pic_url?: string;
 }): Promise<AdminDoctorAccount> {
   const res = await fetch(`${API_BASE_URL}/api/v1/admin/doctors`, {
     method: "POST",

@@ -66,6 +66,7 @@ def _to_doctor_account_out(doc: DoctorProfile) -> AdminDoctorAccountOut:
         full_name=doc.user.full_name,
         email=doc.user.email,
         phone=doc.user.phone,
+        profile_pic_url=doc.user.profile_pic_url,
         specialty_id=doc.specialty_id,
         specialty_name=doc.specialty.name,
         clinic_id=doc.clinic_id,
@@ -289,7 +290,7 @@ def create_doctor_account(
         phone=payload.phone.strip() if payload.phone else None,
         password_hash=hash_password(payload.password),
         role=UserRole.DOCTOR,
-        profile_pic_url="/doctors/gp.png",
+        profile_pic_url=payload.profile_pic_url,
         is_active=True,
     )
     db.add(user)

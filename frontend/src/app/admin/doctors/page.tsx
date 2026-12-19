@@ -6,10 +6,13 @@ import {
   BadgeCheck,
   CheckCircle2,
   Copy,
+  ImagePlus,
   KeyRound,
   Loader2,
   Search,
   Sparkles,
+  Trash2,
+  User,
   UserPlus,
   X,
 } from "lucide-react";
@@ -64,6 +67,9 @@ function AdminDoctorsInner() {
   const [consultationFee, setConsultationFee] = useState<number>(65);
   const [consultationType, setConsultationType] =
     useState<DoctorConsultType>("BOTH");
+  const [profilePicUrl, setProfilePicUrl] = useState<string | null>(null);
+  const [profilePicName, setProfilePicName] = useState<string | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [issuedCreds, setIssuedCreds] = useState<{
     name: string;
@@ -111,6 +117,44 @@ function AdminDoctorsInner() {
     setConfirmPassword(p);
   };
 
+  const handleDoctorImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImageError(null);
+
+    const isPng =
+      file.type === "image/png" ||
+      (!file.type && file.name.toLowerCase().endsWith(".png"));
+    if (!isPng) {
+      setImageError("Only PNG images (.png) are allowed.");
+      e.target.value = "";
+      return;
+    }
+
+    if (file.size > 2 * 1024 * 1024) {
+      setImageError("PNG image must be 2 MB or smaller.");
+      e.target.value = "";
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (
+        typeof reader.result === "string" &&
+        reader.result.startsWith("data:image/png;base64,")
+      ) {
+        setProfilePicUrl(reader.result);
+        setProfilePicName(file.name);
+      } else {
+        setImageError("Could not read file as a valid PNG image.");
+      }
+    };
+    reader.onerror = () => {
+      setImageError("Failed to read the selected PNG file.");
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleCreateDoctor = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -134,6 +178,7 @@ function AdminDoctorsInner() {
         experience_years: experienceYears,
         consultation_fee: consultationFee,
         consultation_type: consultationType,
+        profile_pic_url: profilePicUrl || undefined,
       });
 
       setIssuedCreds({
@@ -147,6 +192,9 @@ function AdminDoctorsInner() {
       setPassword("");
       setConfirmPassword("");
       setQualifications("");
+      setProfilePicUrl(null);
+      setProfilePicName(null);
+      setImageError(null);
       setCreateModalOpen(false);
       await loadDoctors();
     } catch (err) {
@@ -347,15 +395,33 @@ function AdminDoctorsInner() {
                 {filteredDoctors.map((doc) => (
                   <tr key={doc.doctor_id} className="hover:bg-slate-50/60">
                     <td className="px-5 py-3.5">
-                      <div className="flex items-center gap-1.5">
-                        <p className="font-bold text-[#0F172A]">
-                          {doc.full_name}
-                        </p>
-                        {doc.is_verified && (
-                          <BadgeCheck className="h-3.5 w-3.5 text-[#0D9488]" />
+                      <div className="flex items-center gap-3">
+                        {doc.profile_pic_url ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={doc.profile_pic_url}
+                            alt={doc.full_name}
+                            className="h-9 w-9 shrink-0 rounded-full border border-slate-200 bg-slate-50 object-cover object-top"
+                          />
+                        ) : (
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-slate-100 text-slate-400">
+                            <User className="h-4 w-4" />
+                          </div>
                         )}
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-bold text-[#0F172A]">
+                              {doc.full_name}
+                            </p>
+                            {doc.is_verified && (
+                              <BadgeCheck className="h-3.5 w-3.5 text-[#0D9488]" />
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-400">
+                            {doc.email}
+                          </p>
+                        </div>
                       </div>
-                      <p className="text-[11px] text-slate-400">{doc.email}</p>
                     </td>
                     <td className="px-4 py-3.5">
                       <p className="font-semibold text-[#0284C7]">
@@ -450,6 +516,68 @@ function AdminDoctorsInner() {
               <p className="mt-0.5 text-xs text-slate-500">
                 Creates login credentials, profile, and Mon–Fri schedule.
               </p>
+            </div>
+
+            <div>
+              <span className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Doctor Photo (PNG)
+              </span>
+              <div className="flex flex-wrap items-center gap-3.5 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-3">
+                {profilePicUrl ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={profilePicUrl}
+                    alt="Doctor PNG preview"
+                    className="h-14 w-14 shrink-0 rounded-full border border-slate-200 bg-white object-cover object-top"
+                  />
+                ) : (
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-400">
+                    <User className="h-6 w-6" />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label
+                      htmlFor="adm-doc-png"
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-teal-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#0D9488] shadow-2xs transition hover:bg-teal-50"
+                    >
+                      <ImagePlus className="h-3.5 w-3.5" />
+                      {profilePicUrl ? "Change PNG" : "Upload PNG"}
+                    </label>
+                    <input
+                      id="adm-doc-png"
+                      type="file"
+                      accept=".png,image/png"
+                      onChange={handleDoctorImageChange}
+                      className="sr-only"
+                    />
+                    {profilePicUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfilePicUrl(null);
+                          setProfilePicName(null);
+                          setImageError(null);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  <p className="mt-1 truncate text-[11px] text-slate-500">
+                    {profilePicName
+                      ? `Selected: ${profilePicName}`
+                      : "Optional · PNG format only (.png), max 2 MB"}
+                  </p>
+                </div>
+              </div>
+              {imageError && (
+                <p className="mt-1 text-[11px] font-medium text-rose-600">
+                  {imageError}
+                </p>
+              )}
             </div>
 
             <div>
